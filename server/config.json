@@ -1,10 +1,35 @@
 {
-  "only": ["Netflix", "YouTube", "Prime Video", "Amazon Prime Video", "Apple TV", "Apple TV+", "HBO Max", "Max"],
+  "only": [
+    "Netflix",
+    "YouTube",
+    "Prime Video",
+    "Amazon Prime Video",
+    "Apple TV",
+    "Apple TV+",
+    "HBO Max",
+    "Max"
+  ],
   "hidden": [],
-  "rename": {"Amazon Prime Video": "Prime Video", "Apple TV+": "Apple TV", "Max": "HBO Max"},
+  "rename": {
+    "Amazon Prime Video": "Prime Video",
+    "Apple TV+": "Apple TV",
+    "Max": "HBO Max"
+  },
   "inputs": {},
-  "watcher": {"enabled": true, "app": "Home", "interval": 3, "cooldown": 6},
+  "watcher": {
+    "enabled": true,
+    "app": "Home",
+    "interval": 3,
+    "cooldown": 6
+  },
   "shortcuts": [
-    {"name": "YouTube (no ads)", "url": "http://<server-ip>:3000/vidaa.html"}
+    {
+      "name": "YouTube (no ads)",
+      "url": "http://<server-ip>:3000/vidaa.html"
+    },
+    {
+      "name": "Screen mirror",
+      "url": "http://<server-ip>:8765/mirror.html"
+    }
   ]
 }

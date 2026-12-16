@@ -848,8 +848,37 @@ str_SLIDE_CACHE = os.path.join(HERE, "..", "slides-cache")
 int_SLIDE_KEEP = 50
 
 
+obj_SLIDE_FETCHING = threading.Lock()
+
+
+def slide_prefetch():
+    """Download one new Picsum photo into the pool in the background (one at a time)."""
+    if not obj_SLIDE_FETCHING.acquire(blocking=False):
+        return
+    def _run():
+        try:
+            slide_fetch()
+        finally:
+            obj_SLIDE_FETCHING.release()
+    threading.Thread(target=_run, daemon=True).start()
+
+
 def slide_bytes():
-    """Return a fresh 1280x720 landscape photo from Picsum; fall back to a cached one."""
+    """Return a cached photo instantly and refill the pool in the background."""
+    import random as _random
+    os.makedirs(str_SLIDE_CACHE, exist_ok=True)
+    lst_cached = [f for f in os.listdir(str_SLIDE_CACHE) if f.endswith(".jpg")]
+    # cache warm: answer in milliseconds so the page never waits on the internet
+    if lst_cached:
+        slide_prefetch()
+        with open(os.path.join(str_SLIDE_CACHE, _random.choice(lst_cached)), "rb") as obj_f:
+            return obj_f.read()
+    # cache empty (first run): fetch synchronously once
+    return slide_fetch()
+
+
+def slide_fetch():
+    """Fetch a fresh 1280x720 landscape photo from Picsum; fall back to a cached one."""
     import random as _random
     import urllib.request as _urlreq
     os.makedirs(str_SLIDE_CACHE, exist_ok=True)
