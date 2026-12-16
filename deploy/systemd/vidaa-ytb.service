@@ -1,0 +1,14 @@
+# User unit for webwurm/vidaa-ytb (ad-free YouTube TV), built with
+#   npm run package:vidaa  and copied to ~/vidaa-ytb (package.json, api/, scripts/, dist/vidaa)
+[Unit]
+Description=vidaa-ytb ad-free YouTube for a VIDAA TV
+
+[Service]
+WorkingDirectory=%h/vidaa-ytb
+Environment=PORT=3000 HOST=0.0.0.0 NODE_ENV=production
+ExecStart=%h/.local/node/bin/node scripts/serve-vidaa.mjs
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

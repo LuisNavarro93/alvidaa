@@ -317,7 +317,13 @@ function roundRect(x, y, w, h, r) {
 var BG = null;
 var bgim = new Image();
 bgim.onload = function () { BG = bgim; draw(); };
-bgim.src = "/bg/bg" + (new Date().getDate() % 3 + 1) + ".png";
+bgim.src = "/slide?t=" + Date.now();
+// slideshow: preload the next photo off-screen, swap only once it has loaded
+setInterval(function () {
+  var nextim = new Image();
+  nextim.onload = function () { BG = nextim; draw(); };
+  nextim.src = "/slide?t=" + Date.now();
+}, 30000);
 
 var HIT = [];
 
@@ -594,15 +600,19 @@ function drawTile(x, y, focused, it, hotkeyNum) {
 function drawRow(idx, y, title) {
   var list = items(idx);
   var n = list.length;
-  var start = rowStart(idx);
-  var end = Math.min(n, start + PAGE);
+  // apps row is a wrapping grid (PAGE per line) so every app is on screen
+  var grid = (idx === 1);
+  var start = grid ? 0 : rowStart(idx);
+  var end = grid ? n : Math.min(n, start + PAGE);
+  function cellX(i) { return left() + (grid ? i % PAGE : i - start) * (tileW() + gap()); }
+  function cellY(i) { return y + (grid ? Math.floor(i / PAGE) * (tileH() + 24) : 0); }
 
   ctx.font = F.label;
   ctx.fillStyle = "#64748b";
   ctx.fillText(title, left(), y - 12);
 
   // Minimal pagination counter on right
-  if (n > PAGE) {
+  if (n > PAGE && !grid) {
     ctx.textAlign = "right";
     ctx.font = "500 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
     ctx.fillStyle = "#475569";
@@ -623,14 +633,14 @@ function drawRow(idx, y, title) {
 
   var rowActive = (!S.settingsFocused && S.row === idx);
   for (var i = start; i < end; i++) {
-    var x = left() + (i - start) * (tileW() + gap());
+    var x = cellX(i), ty = cellY(i);
     var focused = (rowActive && S.col === i);
     var hk = rowActive && i < 9 ? (i + 1) : 0;
-    if (!focused) drawTile(x, y, false, list[i], hk);
-    HIT.push({ x: x, y: y, w: tileW(), h: tileH(), row: idx, col: i });
+    if (!focused) drawTile(x, ty, false, list[i], hk);
+    HIT.push({ x: x, y: ty, w: tileW(), h: tileH(), row: idx, col: i });
   }
   if (rowActive && S.col >= start && S.col < end) {
-    drawTile(left() + (S.col - start) * (tileW() + gap()), y, true, list[S.col], S.col < 9 ? S.col + 1 : 0);
+    drawTile(cellX(S.col), cellY(S.col), true, list[S.col], S.col < 9 ? S.col + 1 : 0);
   }
 }
 
@@ -653,7 +663,7 @@ function draw() {
     var sc = Math.max(W / BG.naturalWidth, H / BG.naturalHeight);
     ctx.drawImage(BG, (W - BG.naturalWidth * sc) / 2, (H - BG.naturalHeight * sc) / 2,
                   BG.naturalWidth * sc, BG.naturalHeight * sc);
-    ctx.fillStyle = "rgba(6, 8, 12, 0.6)";
+    ctx.fillStyle = "rgba(6, 8, 12, 0.3)";
     ctx.fillRect(0, 0, W, H);
   } else if (!FLAT) {
     // Ultra-subtle ethereal ambient bloom from top
@@ -901,10 +911,14 @@ document.addEventListener("keydown", function (e) {
   else if (e.key === "ArrowLeft") { S.focusPicked = true; if (S.col > 0) { S.col--; bumpFocus(); draw(); } }
   else if (e.key === "ArrowUp") {
     S.focusPicked = true;
-    if (S.row > 0) { S.row--; clampFocus(); }
+    if (S.row === 1 && S.col >= PAGE) { S.col -= PAGE; }
+    else if (S.row > 0) { S.row--; clampFocus(); }
     else { S.settingsFocused = true; }
     bumpFocus();
     draw();
+  }
+  else if (e.key === "ArrowDown" && S.row === 1 && Math.floor(S.col / PAGE) < Math.floor((list.length - 1) / PAGE)) {
+    S.focusPicked = true; S.col = Math.min(S.col + PAGE, list.length - 1); bumpFocus(); draw();
   }
   else if (e.key === "ArrowDown") { S.focusPicked = true; if (S.row < rows - 1) { S.row++; clampFocus(); bumpFocus(); draw(); } }
   else if (e.key === "Enter") { activate(S.row, S.col); }

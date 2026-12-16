@@ -522,6 +522,8 @@ class TVBridge:
         self.connected.set()
 
     def _on_message(self, client, userdata, msg):
+        # liveness stamp: any message from the TV proves the link works
+        self.last_msg = time.time()
         try:
             payload = json.loads(msg.payload.decode("utf-8")) if msg.payload else None
         except (ValueError, UnicodeDecodeError):
@@ -544,6 +546,7 @@ class TVBridge:
                 pass
 
     def connect(self, timeout=10):
+        self.last_msg = time.time()
         self.c.connect(self.host, MQTT_PORT)
         self.c.loop_start()
         if not self.connected.wait(timeout):
@@ -589,25 +592,34 @@ class TVBridge:
             payload = json.dumps(payload)
         self.c.publish(f"/remoteapp/tv/{service}/{self.device}/actions/{action}", payload or "").wait_for_publish()
 
+    # one request in flight at a time: concurrent asks share self.q and would
+    # clear or steal each other's replies
+    _ask_lock = threading.Lock()
+
     def ask(self, service, action, payload=None, want=list, timeout=6.0):
-        self.q.queue.clear()
-        self.call(service, action, payload)
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            try:
-                _, p = self.q.get(timeout=max(0.1, deadline - time.time()))
-            except queue.Empty:
-                break
-            if isinstance(p, want):
-                return p
-        raise TimeoutError(f"no answer for {service}/{action}")
+        with self._ask_lock:
+            self.q.queue.clear()
+            self.call(service, action, payload)
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                try:
+                    t, p = self.q.get(timeout=max(0.1, deadline - time.time()))
+                except queue.Empty:
+                    break
+                # only accept the reply topic of this action (.../data/<action>),
+                # not any other list the TV happens to push meanwhile
+                if t == action and isinstance(p, want):
+                    return p
+            raise TimeoutError(f"no answer for {service}/{action}")
 
     def apps_list(self):
         # TTL cache: TV-side app installs/uninstalls propagate within a minute.
         # Guard against transient empty lists during boot/pm churn.
         if self.apps is None or time.time() - self.apps_at > 60:
             fresh = self.ask("ui_service", "applist")
-            if fresh or not self.apps:
+            # only cache a non-empty reply: a stray empty list from a concurrent
+            # request would otherwise blank the launcher for the whole TTL
+            if fresh:
                 self.apps = fresh
                 self.apps_at = time.time()
         return self.apps or []
@@ -790,6 +802,12 @@ class TVBridge:
             try:
                 cfg = load_config()
                 w = cfg.get("watcher", {})
+                # gettvstate is polled every few seconds, so 45 s of silence means
+                # a dead MQTT session that paho will not notice on its own
+                flt_silent = time.time() - getattr(self, "last_msg", time.time())
+                if flt_silent > 45:
+                    print(f"watcher: no TV message for {flt_silent:.0f}s, exiting for restart", flush=True)
+                    os._exit(1)
                 if self.connected.is_set():
                     if w.get("enabled", True) and not w.get("paused", False):
                         # poll gettvstate as fallback; _on_message handles instant bounce on reply/push
@@ -822,6 +840,41 @@ class TVBridge:
             except Exception as e:
                 print(f"watcher: {e.__class__.__name__}: {e}", flush=True)
                 time.sleep(5)
+
+# ------------------------------------------------------------------ slideshow
+
+str_SLIDE_URL = "https://picsum.photos/1280/720"
+str_SLIDE_CACHE = os.path.join(HERE, "..", "slides-cache")
+int_SLIDE_KEEP = 50
+
+
+def slide_bytes():
+    """Return a fresh 1280x720 landscape photo from Picsum; fall back to a cached one."""
+    import random as _random
+    import urllib.request as _urlreq
+    os.makedirs(str_SLIDE_CACHE, exist_ok=True)
+    # fetch a new random photo (Picsum serves free Unsplash-licensed images)
+    try:
+        obj_req = _urlreq.Request(str_SLIDE_URL, headers={"User-Agent": "alvidaa-home"})
+        with _urlreq.urlopen(obj_req, timeout=8) as obj_resp:
+            bytes_body = obj_resp.read()
+        str_name = os.path.join(str_SLIDE_CACHE, f"{int(time.time() * 1000)}.jpg")
+        with open(str_name, "wb") as obj_f:
+            obj_f.write(bytes_body)
+        # keep only the newest photos as an offline pool
+        lst_old = sorted(os.listdir(str_SLIDE_CACHE))[:-int_SLIDE_KEEP]
+        for str_f in lst_old:
+            os.remove(os.path.join(str_SLIDE_CACHE, str_f))
+        return bytes_body
+    except Exception as obj_e:
+        print(f"slide: picsum failed ({obj_e}), using cache", flush=True)
+    # offline: reuse a random cached photo
+    lst_cached = [f for f in os.listdir(str_SLIDE_CACHE) if f.endswith(".jpg")]
+    if not lst_cached:
+        return None
+    with open(os.path.join(str_SLIDE_CACHE, _random.choice(lst_cached)), "rb") as obj_f:
+        return obj_f.read()
+
 
 # ------------------------------------------------------------------ WebSocket
 
@@ -997,6 +1050,20 @@ class Handler(SimpleHTTPRequestHandler):
             except ValueError:
                 pass
             self.close_connection = True
+            return
+
+        if u.path == "/slide":
+            # random photo from ~/Pictures, sized for the TV's 720p canvas
+            bytes_body = slide_bytes()
+            if not bytes_body:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(bytes_body)))
+            self.end_headers()
+            self.wfile.write(bytes_body)
             return
 
         if u.path.startswith("/icon/"):

@@ -1,21 +1,10 @@
 {
-  "only": [],
+  "only": ["Netflix", "YouTube", "Prime Video", "Amazon Prime Video", "Apple TV", "Apple TV+", "HBO Max", "Max"],
   "hidden": [],
-  "rename": {
-    "tv channels\u25b6": "Live TV",
-    "tv browser": "Browser"
-  },
+  "rename": {"Amazon Prime Video": "Prime Video", "Apple TV+": "Apple TV", "Max": "HBO Max"},
   "inputs": {},
-  "watcher": {
-    "enabled": false,
-    "app": "Home",
-    "interval": 3,
-    "cooldown": 6
-  },
+  "watcher": {"enabled": true, "app": "Home", "interval": 3, "cooldown": 6},
   "shortcuts": [
-    {
-      "name": "Doom",
-      "url": "http://127.0.0.1:8770/doom"
-    }
+    {"name": "YouTube (no ads)", "url": "http://<server-ip>:3000/vidaa.html"}
   ]
 }

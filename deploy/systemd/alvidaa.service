@@ -1,0 +1,17 @@
+# User unit: copy to ~/.config/systemd/user/, set TV_IP, then
+#   systemctl --user enable --now alvidaa && loginctl enable-linger
+[Unit]
+Description=alvidaa clean home screen for a VIDAA TV
+
+[Service]
+Environment=TV_IP=<tv-ip>
+WorkingDirectory=%h/alvidaa/server
+# wait for the network and the TV control port so the server never starts offline
+ExecStartPre=/bin/bash -c 'until timeout 2 bash -c "</dev/tcp/$$TV_IP/36669" 2>/dev/null; do sleep 5; done'
+TimeoutStartSec=infinity
+ExecStart=%h/alvidaa/server/venv/bin/python vidaa_server.py ${TV_IP} 8765
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
