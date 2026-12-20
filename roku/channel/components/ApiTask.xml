@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- One HTTP call to the home server (render thread can't do network) -->
+<component name="ApiTask" extends="Task">
+  <interface>
+    <field id="str_url" type="string" />
+    <field id="str_method" type="string" value="GET" />
+    <field id="str_body" type="string" />
+    <field id="int_code" type="integer" />
+  </interface>
+  <script type="text/brightscript"><![CDATA[
+sub init()
+    m.top.functionName = "run"
+end sub
+
+sub run()
+    obj_xfer = CreateObject("roUrlTransfer")
+    obj_xfer.SetUrl(m.top.str_url)
+    obj_port = CreateObject("roMessagePort")
+    obj_xfer.SetMessagePort(obj_port)
+    ' send the request asynchronously so a dead server times out after 4 s
+    if m.top.str_method = "POST" then
+        obj_xfer.AsyncPostFromString("")
+    else
+        obj_xfer.AsyncGetToString()
+    end if
+    obj_msg = wait(4000, obj_port)
+    if type(obj_msg) = "roUrlEvent" then
+        m.top.str_body = obj_msg.GetString()
+        m.top.int_code = obj_msg.GetResponseCode()
+    else
+        ' timeout: report failure to the scene
+        obj_xfer.AsyncCancel()
+        m.top.int_code = -1
+    end if
+end sub
+  ]]></script>
+</component>

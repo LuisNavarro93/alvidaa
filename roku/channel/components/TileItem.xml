@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- One app tile: icon with a white frame that appears on focus, name below -->
+<component name="TileItem" extends="Group">
+  <interface>
+    <field id="itemContent" type="node" onChange="onContent" />
+    <field id="focusPercent" type="float" onChange="onFocus" />
+  </interface>
+  <children>
+    <Rectangle id="frame" translation="[-5,-5]" width="180" height="138" color="0xFFFFFFFF" opacity="0" />
+    <Rectangle id="bg" width="170" height="128" color="0x202632FF" />
+    <Label id="fallback" width="170" height="128" horizAlign="center" vertAlign="center" wrap="true" color="0xFFFFFFFF" />
+    <Poster id="icon" width="170" height="128" loadDisplayMode="scaleToFit" />
+    <Label id="name" translation="[0,138]" width="170" horizAlign="center" color="0xFFFFFFFF" opacity="0" font="font:SmallSystemFont" />
+  </children>
+  <script type="text/brightscript"><![CDATA[
+sub onContent()
+    obj_c = m.top.itemContent
+    ' name shows under the focused tile; fallback text covers missing icons
+    m.top.findNode("name").text = obj_c.title
+    m.top.findNode("fallback").text = obj_c.title
+    obj_icon = m.top.findNode("icon")
+    obj_icon.observeField("loadStatus", "onIconStatus")
+    obj_icon.uri = obj_c.hdPosterUrl
+end sub
+
+sub onIconStatus()
+    ' show the text fallback only when the icon is missing
+    m.top.findNode("fallback").visible = (m.top.findNode("icon").loadStatus <> "ready")
+end sub
+
+sub onFocus()
+    ' fade the frame and the name in as the tile gains focus
+    m.top.findNode("frame").opacity = m.top.focusPercent
+    m.top.findNode("name").opacity = m.top.focusPercent
+end sub
+  ]]></script>
+</component>

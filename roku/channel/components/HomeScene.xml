@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Clean home: rotating photo background and a 2-row grid of app tiles -->
+<component name="HomeScene" extends="Scene">
+  <children>
+    <Rectangle width="1280" height="720" color="0x000000FF" />
+    <Poster id="bgA" width="1280" height="720" loadDisplayMode="scaleToZoom" />
+    <Poster id="bgB" width="1280" height="720" loadDisplayMode="scaleToZoom" opacity="0" />
+    <Rectangle id="shade" translation="[0,330]" width="1280" height="390" color="0x000000AA" />
+    <!-- dark backing keeps the clock readable on bright photos -->
+    <Rectangle translation="[64,28]" width="150" height="66" color="0x00000099" />
+    <Label id="clock" width="118" horizAlign="center" translation="[80,38]" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" />
+    <Label id="status" translation="[80,300]" width="1120" color="0xFFCC66FF" />
+    <MarkupGrid id="grid" translation="[80,370]" itemComponentName="TileItem"
+      numColumns="6" numRows="2" itemSize="[170,128]" itemSpacing="[20,44]"
+      drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+    <!-- full-screen view of the server display, two posters to swap without flicker -->
+    <Group id="mirrorView" visible="false">
+      <Rectangle width="1280" height="720" color="0x000000FF" />
+      <Poster id="mirA" width="1280" height="720" loadDisplayMode="scaleToFit" />
+      <Poster id="mirB" width="1280" height="720" loadDisplayMode="scaleToFit" visible="false" />
+      <Label id="mirStatus" translation="[80,340]" width="1120" horizAlign="center" color="0xFFFFFFFF" />
+    </Group>
+    <Timer id="mirRetry" duration="1" repeat="false" />
+    <Animation id="fade" duration="1.5" easeFunction="linear">
+      <FloatFieldInterpolator id="fadeIn" key="[0,1]" keyValue="[0,1]" />
+    </Animation>
+    <Timer id="slideTimer" duration="30" repeat="true" />
+    <Timer id="clockTimer" duration="10" repeat="true" />
+    <Timer id="awakeTimer" duration="30" repeat="true" />
+    <Timer id="retryTimer" duration="15" repeat="false" />
+  </children>
+  <script type="text/brightscript"><![CDATA[
+sub init()
+    ' home server serves the app list, icons, photos and launches apps
+    m.str_server = "http://<server-ip>:8770"
+    m.grid = m.top.findNode("grid")
+    m.status = m.top.findNode("status")
+    m.grid.observeField("itemSelected", "onSelected")
+    m.bgFront = m.top.findNode("bgA")
+    m.bgBack = m.top.findNode("bgB")
+    m.bgFront.observeField("loadStatus", "onSlideLoaded")
+    m.bgBack.observeField("loadStatus", "onSlideLoaded")
+    m.bgFront.uri = m.str_server + "/slide?t=" + nowStamp()
+    ' photo rotates every 30 s, clock refreshes every 10 s
+    m.top.findNode("slideTimer").observeField("fire", "nextSlide")
+    m.top.findNode("slideTimer").control = "start"
+    m.top.findNode("clockTimer").observeField("fire", "updateClock")
+    m.top.findNode("clockTimer").control = "start"
+    m.top.findNode("retryTimer").observeField("fire", "loadApps")
+    ' mirror: each poster requests the next frame as soon as one is shown
+    m.mirShown = m.top.findNode("mirA")
+    m.mirLoading = m.top.findNode("mirB")
+    m.mirShown.observeField("loadStatus", "onFrame")
+    m.mirLoading.observeField("loadStatus", "onFrame")
+    m.top.findNode("mirRetry").observeField("fire", "nextFrame")
+    m.intFrame = 0
+    m.bool_mirror = false
+    ' keep the Roku idle screen away while someone used the remote recently
+    m.obj_app_mgr = CreateObject("roAppManager")
+    m.int_last_use = CreateObject("roDateTime").AsSeconds()
+    m.grid.observeField("itemFocused", "markUsed")
+    m.top.findNode("awakeTimer").observeField("fire", "stayAwake")
+    m.top.findNode("awakeTimer").control = "start"
+    updateClock()
+    loadApps()
+    m.grid.setFocus(true)
+end sub
+
+function nowStamp() as string
+    obj_dt = CreateObject("roDateTime")
+    return obj_dt.AsSeconds().ToStr()
+end function
+
+sub markUsed()
+    m.int_last_use = CreateObject("roDateTime").AsSeconds()
+end sub
+
+sub stayAwake()
+    ' after 2 h untouched, let the idle screen and auto power-off happen
+    int_idle = CreateObject("roDateTime").AsSeconds() - m.int_last_use
+    if int_idle < 7200 then m.obj_app_mgr.UpdateLastKeyPressTime()
+end sub
+
+sub updateClock()
+    obj_dt = CreateObject("roDateTime")
+    obj_dt.ToLocalTime()
+    int_m = obj_dt.GetMinutes()
+    str_m = int_m.ToStr()
+    if int_m < 10 then str_m = "0" + str_m
+    m.top.findNode("clock").text = obj_dt.GetHours().ToStr() + ":" + str_m
+end sub
+
+sub loadApps()
+    ' ask the home server for the ordered tile list
+    m.appsTask = CreateObject("roSGNode", "ApiTask")
+    m.appsTask.str_url = m.str_server + "/apps"
+    m.appsTask.observeField("int_code", "onApps")
+    m.appsTask.control = "RUN"
+end sub
+
+sub onApps()
+    if m.appsTask.int_code <> 200 then
+        ' server down (e.g. after the 23:00 shutdown): say so and retry
+        m.status.text = "Home server is offline. Retrying..."
+        m.top.findNode("retryTimer").control = "start"
+        return
+    end if
+    m.status.text = ""
+    arr_apps = ParseJson(m.appsTask.str_body)
+    obj_root = CreateObject("roSGNode", "ContentNode")
+    ' one ContentNode per tile: id for launching, icon proxied by the server
+    for each dict_app in arr_apps
+        obj_item = obj_root.createChild("ContentNode")
+        obj_item.id = dict_app.id
+        obj_item.title = dict_app.name
+        obj_item.hdPosterUrl = m.str_server + "/icon/" + dict_app.id
+    end for
+    m.grid.content = obj_root
+end sub
+
+sub onSelected()
+    str_id = m.grid.content.getChild(m.grid.itemSelected).id
+    ' the screen mirror opens inside this channel, no app launch needed
+    markUsed()
+    if str_id = "mirror" then
+        openMirror()
+        return
+    end if
+    ' the home server sends the launch command to the TV over ECP
+    m.launchTask = CreateObject("roSGNode", "ApiTask")
+    m.launchTask.str_url = m.str_server + "/launch/" + str_id
+    m.launchTask.str_method = "POST"
+    m.launchTask.observeField("int_code", "onLaunched")
+    m.launchTask.control = "RUN"
+end sub
+
+sub onLaunched()
+    if m.launchTask.int_code <> 200 then m.status.text = "Could not open the app: home server not answering."
+end sub
+
+sub nextSlide()
+    ' put the hidden poster on top (still transparent) and load the next photo
+    obj_parent = m.bgBack.getParent()
+    obj_parent.removeChild(m.bgBack)
+    obj_parent.insertChild(m.bgBack, 2)
+    m.bgBack.opacity = 0
+    m.bgBack.uri = m.str_server + "/slide?t=" + nowStamp()
+end sub
+
+sub onSlideLoaded(obj_event as object)
+    obj_node = obj_event.getRoSGNode()
+    if obj_node.id <> m.bgBack.id or obj_node.loadStatus <> "ready" then return
+    ' fade the new photo in over the old one, then swap roles
+    m.top.findNode("fadeIn").fieldToInterp = obj_node.id + ".opacity"
+    m.top.findNode("fade").control = "start"
+    obj_tmp = m.bgFront
+    m.bgFront = m.bgBack
+    m.bgBack = obj_tmp
+end sub
+
+sub openMirror()
+    m.top.findNode("mirStatus").text = "Connecting to the screen mirror..."
+    m.top.findNode("mirrorView").visible = true
+    m.bool_mirror = true
+    ' take focus off the hidden grid so arrows don't move it
+    m.top.setFocus(true)
+    nextFrame()
+end sub
+
+sub closeMirror()
+    ' stop requesting frames; the server stops capturing about 5 s later
+    m.bool_mirror = false
+    m.top.findNode("mirrorView").visible = false
+    m.top.findNode("mirRetry").control = "stop"
+    m.mirShown.uri = ""
+    m.mirLoading.uri = ""
+    m.grid.setFocus(true)
+end sub
+
+sub nextFrame()
+    if not m.bool_mirror then return
+    m.intFrame = m.intFrame + 1
+    m.mirLoading.uri = m.str_server + "/frame?n=" + m.intFrame.ToStr()
+end sub
+
+sub onFrame(obj_event as object)
+    obj_node = obj_event.getRoSGNode()
+    if not m.bool_mirror or obj_node.id <> m.mirLoading.id then return
+    if obj_node.loadStatus = "ready" then
+        ' show the fresh frame, hide the old one, then ask for the next
+        m.top.findNode("mirStatus").text = ""
+        obj_node.visible = true
+        m.mirShown.visible = false
+        m.mirLoading = m.mirShown
+        m.mirShown = obj_node
+        nextFrame()
+    else if obj_node.loadStatus = "failed" then
+        ' server or screen-mirror down: say so and retry in 1 s
+        if m.mirShown.uri = "" then m.top.findNode("mirStatus").text = "Screen mirror not available. Retrying..."
+        m.top.findNode("mirRetry").control = "start"
+    end if
+end sub
+
+function onKeyEvent(str_key as string, bool_press as boolean) as boolean
+    if not bool_press then return false
+    markUsed()
+    ' Back closes the screen mirror, other keys are ignored while it shows
+    if m.bool_mirror = true then
+        if str_key = "back" then closeMirror()
+        return true
+    end if
+    ' Back on the home screen does nothing (no exit to the Roku menu)
+    if str_key = "back" then return true
+    return false
+end function
+  ]]></script>
+</component>

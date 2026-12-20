@@ -1,0 +1,13 @@
+[Unit]
+Description=roku-home clean home screen backend for the ATVIO Roku TV
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/alvidaa/roku/server
+ExecStart=/usr/bin/python3 main.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
